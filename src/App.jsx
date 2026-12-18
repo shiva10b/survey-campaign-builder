@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
 
-const defaultQuestion = (number) => ({
+const defaultQuestion = () => ({
   title: `How satisfied are you with our service?`,
   subtitle: `Please select the option that best describes your experience.`,
   options: ["Very satisfied", "Satisfied", "Neutral", "Dissatisfied"],
@@ -20,6 +20,7 @@ const initialStyle = {
   radiusBR: 18,
   backdrop: "#000000",
   backdropOpacity: 0.35,
+  displayDelay: 0,
 
   titleColor: "#18181b",
   titleFont: "Inter",
@@ -53,11 +54,21 @@ const initialStyle = {
   selectedText: "#18181b",
   selectedBackground: "#f4f4f5",
   selectedBorderWidth: 1,
+  selectedFont: "Inter",
+  selectedSize: 13,
+  selectedWeight: 400,
+  selectedStyle: "normal",
+  selectedAlign: "left",
 
   unselectedBorder: "#e4e4e7",
   unselectedText: "#3f3f46",
   unselectedBackground: "#ffffff",
   unselectedBorderWidth: 1,
+  unselectedFont: "Inter",
+  unselectedSize: 13,
+  unselectedWeight: 400,
+  unselectedStyle: "normal",
+  unselectedAlign: "left",
 
   commentBorder: "#d4d4d8",
   commentText: "#3f3f46",
@@ -149,20 +160,32 @@ function App() {
   const [activeTab, setActiveTab] = useState("Content");
   const [pages, setPages] = useState(2);
   const [questions, setQuestions] = useState([
-    defaultQuestion(1),
-    defaultQuestion(2),
+    defaultQuestion(),
+    defaultQuestion(),
   ]);
   const [activeQuestion, setActiveQuestion] = useState(0);
   const [showThankYou, setShowThankYou] = useState(true);
   const [previewQuestion, setPreviewQuestion] = useState(0);
   const [selectedOption, setSelectedOption] = useState(null);
   const [thankMedia, setThankMedia] = useState(null);
+  const [crossIcon, setCrossIcon] = useState(null);
+  const [mediaError, setMediaError] = useState("");
+  const [previewReady, setPreviewReady] = useState(true);
+  const [previewComplete, setPreviewComplete] = useState(false);
   const [style, setStyle] = useState(initialStyle);
+
+  useEffect(() => {
+    const delay = Math.max(0, Number(style.displayDelay) || 0) * 1000;
+    if (!delay) return undefined;
+    const timer = window.setTimeout(() => setPreviewReady(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [style.displayDelay]);
 
   const currentQuestion = questions[activeQuestion] || questions[0];
 
   const updateStyle = (key, value) => {
     setStyle((prev) => ({ ...prev, [key]: value }));
+    if (key === "displayDelay") setPreviewReady(Number(value) === 0);
   };
 
   const updateQuestion = (key, value) => {
@@ -185,7 +208,7 @@ function App() {
       const next = [...prev];
 
       while (next.length < count) {
-        next.push(defaultQuestion(next.length + 1));
+        next.push(defaultQuestion());
       }
 
       return next.slice(0, count);
@@ -220,11 +243,26 @@ function App() {
   };
 
   const goNext = () => {
+    const question = questions[previewQuestion];
+    const selected = question?.options[selectedOption];
+    if (question?.logic && question.condition && selected === question.condition) {
+      if (question.redirect === "Thank You page") {
+        if (showThankYou) setPreviewQuestion(pages);
+        else setPreviewComplete(true);
+        return;
+      }
+      if (question.redirect === "External URL" && question.externalUrl) {
+        window.open(question.externalUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
+    }
     if (previewQuestion < pages - 1) {
       setPreviewQuestion((p) => p + 1);
       setSelectedOption(null);
     } else if (showThankYou) {
       setPreviewQuestion(pages);
+    } else {
+      setPreviewComplete(true);
     }
   };
 
@@ -398,6 +436,11 @@ function App() {
                   <option>External URL</option>
                 </select>
               </Field>
+              {currentQuestion.redirect === "External URL" && (
+                <Field label="External URL">
+                  <input type="url" placeholder="https://example.com" value={currentQuestion.externalUrl || ""} onChange={(e) => updateQuestion("externalUrl", e.target.value)} />
+                </Field>
+              )}
             </div>
           )}
         </div>
@@ -428,19 +471,27 @@ function App() {
             <Field label="Upload Media">
               <input
                 type="file"
-                accept=".png,.jpg,.jpeg,.gif,.json,.lottie"
-                onChange={(e) => {
+                accept=".png,.jpg,.jpeg,.gif,.json"
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-
-                  setThankMedia({
-                    url: URL.createObjectURL(file),
-                    name: file.name,
-                    type: file.type,
-                  });
+                  setMediaError("");
+                  const isLottie = /\.json$/i.test(file.name) || file.type === "application/json";
+                  if (isLottie) {
+                    try {
+                      const animationData = JSON.parse(await file.text());
+                      if (!animationData.layers) throw new Error("This file is not a valid Lottie animation.");
+                      setThankMedia({ name: file.name, type: "application/lottie+json", animationData });
+                    } catch (error) {
+                      setMediaError(error.message || "Unable to read this Lottie file.");
+                    }
+                    return;
+                  }
+                  setThankMedia({ url: URL.createObjectURL(file), name: file.name, type: file.type });
                 }}
               />
-              <Hint>PNG, JPG, JPEG, GIF or Lottie</Hint>
+              <Hint>PNG, JPG, JPEG, GIF or Lottie JSON</Hint>
+              {mediaError && <Hint>{mediaError}</Hint>}
             </Field>
 
             <Field label="Thank You Title">
@@ -483,6 +534,11 @@ function App() {
                 <option>Dashboard</option>
               </select>
             </Field>
+            {style.redirect === "URL" && (
+              <Field label="Redirect URL">
+                <input type="url" placeholder="https://example.com" value={style.thankUrl || ""} onChange={(e) => updateStyle("thankUrl", e.target.value)} />
+              </Field>
+            )}
           </>
         )}
       </Section>
@@ -492,25 +548,9 @@ function App() {
   const renderStyling = () => (
     <>
       <StyleSection title="Appearance">
-        <Two>
-          <ColorField
-            label="Background Color"
-            value={style.background}
-            onChange={(v) => updateStyle("background", v)}
-          />
-          <RangeField
-            label="Corner Radius"
-            value={style.radiusTL}
-            min={0}
-            max={40}
-            onChange={(v) => {
-              updateStyle("radiusTL", v);
-              updateStyle("radiusTR", v);
-              updateStyle("radiusBL", v);
-              updateStyle("radiusBR", v);
-            }}
-          />
-        </Two>
+        <ColorField label="Background Color" value={style.background} onChange={(v) => updateStyle("background", v)} />
+        <RangeField label="Display Delay (seconds)" value={style.displayDelay} min={0} max={10} onChange={(v) => updateStyle("displayDelay", v)} />
+        <CornerRadiusFields prefix="radius" value={style} max={40} onChange={updateStyle} />
 
         <Two>
           <ColorField
@@ -570,6 +610,7 @@ function App() {
           options={["left", "center", "right"]}
           onChange={(v) => updateStyle("titleAlign", v)}
         />
+        <MarginFields prefix="title" value={style} onChange={updateStyle} />
       </StyleSection>
 
       <StyleSection title="Subtitle Styling">
@@ -613,6 +654,7 @@ function App() {
           options={["left", "center", "right"]}
           onChange={(v) => updateStyle("subtitleAlign", v)}
         />
+        <MarginFields prefix="subtitle" value={style} onChange={updateStyle} />
       </StyleSection>
 
       <StyleSection title="Option List Style">
@@ -645,6 +687,7 @@ function App() {
           max={30}
           onChange={(v) => updateStyle("optionRadius", v)}
         />
+        <RangeField label="Bullet Spacing" value={style.bulletSpacing} min={0} max={24} onChange={(v) => updateStyle("bulletSpacing", v)} />
       </StyleSection>
 
       <StyleSection title="Selected Option Styling">
@@ -674,6 +717,7 @@ function App() {
             onChange={(v) => updateStyle("selectedBorderWidth", v)}
           />
         </Two>
+        <OptionTypography prefix="selected" style={style} updateStyle={updateStyle} />
       </StyleSection>
 
       <StyleSection title="Unselected Option Styling">
@@ -703,6 +747,7 @@ function App() {
             onChange={(v) => updateStyle("unselectedBorderWidth", v)}
           />
         </Two>
+        <OptionTypography prefix="unselected" style={style} updateStyle={updateStyle} />
       </StyleSection>
 
       <StyleSection title="Additional Comment Styling">
@@ -732,6 +777,13 @@ function App() {
             onChange={(v) => updateStyle("commentBorderWidth", v)}
           />
         </Two>
+        <Two>
+          <SelectField label="Font" value={style.commentFont} options={["Inter", "Arial", "Georgia", "monospace"]} onChange={(v) => updateStyle("commentFont", v)} />
+          <RangeField label="Font Size" value={style.commentSize} min={9} max={24} onChange={(v) => updateStyle("commentSize", v)} />
+        </Two>
+        <SelectField label="Font Weight" value={String(style.commentWeight)} options={["400", "500", "600", "700"]} onChange={(v) => updateStyle("commentWeight", Number(v))} />
+        <StyleButtons label="Font Style" value={style.commentStyle} options={["normal", "italic", "underline"]} onChange={(v) => updateStyle("commentStyle", v)} />
+        <StyleButtons label="Alignment" value={style.commentAlign} options={["left", "center", "right"]} onChange={(v) => updateStyle("commentAlign", v)} />
       </StyleSection>
 
       <StyleSection title="CTA Button Styling">
@@ -755,6 +807,13 @@ function App() {
             onChange={(v) => updateStyle("ctaText", v)}
           />
         </Two>
+        <Two>
+          <SelectField label="Font" value={style.ctaFont} options={["Inter", "Arial", "Georgia", "monospace"]} onChange={(v) => updateStyle("ctaFont", v)} />
+          <RangeField label="Font Size" value={style.ctaSize} min={9} max={24} onChange={(v) => updateStyle("ctaSize", v)} />
+        </Two>
+        <ColorField label="Border" value={style.ctaBorder} onChange={(v) => updateStyle("ctaBorder", v)} />
+        <RangeField label="Border Width" value={style.ctaBorderWidth} min={0} max={5} onChange={(v) => updateStyle("ctaBorderWidth", v)} />
+        <StyleButtons label="Font Style" value={style.ctaStyle} options={["normal", "italic", "underline"]} onChange={(v) => updateStyle("ctaStyle", v)} />
 
         <Two>
           <RangeField
@@ -773,18 +832,7 @@ function App() {
           />
         </Two>
 
-        <RangeField
-          label="Border Radius"
-          value={style.ctaRadiusTL}
-          min={0}
-          max={30}
-          onChange={(v) => {
-            updateStyle("ctaRadiusTL", v);
-            updateStyle("ctaRadiusTR", v);
-            updateStyle("ctaRadiusBL", v);
-            updateStyle("ctaRadiusBR", v);
-          }}
-        />
+        <CornerRadiusFields prefix="ctaRadius" value={style} max={30} onChange={updateStyle} />
 
         <StyleButtons
           label="Alignment"
@@ -792,6 +840,7 @@ function App() {
           options={["left", "center", "right"]}
           onChange={(v) => updateStyle("ctaAlign", v)}
         />
+        <MarginFields prefix="cta" value={style} onChange={updateStyle} />
       </StyleSection>
 
       <StyleSection title="Cross Button Styling">
@@ -822,6 +871,14 @@ function App() {
             onChange={(v) => updateStyle("crossFill", v)}
           />
         </Two>
+        <ColorField label="Stroke Color" value={style.crossStroke} onChange={(v) => updateStyle("crossStroke", v)} />
+        <Field label="Upload Custom Cross Icon">
+          <input type="file" accept="image/svg+xml,image/png" onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) setCrossIcon({ url: URL.createObjectURL(file), name: file.name });
+          }} />
+          {crossIcon && <button className="remove-option" onClick={() => setCrossIcon(null)}>Remove {crossIcon.name}</button>}
+        </Field>
 
         <RangeField
           label="Size"
@@ -830,6 +887,7 @@ function App() {
           max={50}
           onChange={(v) => updateStyle("crossSize", v)}
         />
+        <MarginFields prefix="cross" value={style} onChange={updateStyle} />
       </StyleSection>
 
       <StyleSection title="Thank You Page Styling">
@@ -854,6 +912,9 @@ function App() {
           options={["left", "center", "right"]}
           onChange={(v) => updateStyle("thankTitleAlign", v)}
         />
+        <SelectField label="Title Font" value={style.thankTitleFont} options={["Inter", "Arial", "Georgia", "monospace"]} onChange={(v) => updateStyle("thankTitleFont", v)} />
+        <StyleButtons label="Title Style" value={style.thankTitleStyle} options={["normal", "italic", "underline"]} onChange={(v) => updateStyle("thankTitleStyle", v)} />
+        <MarginFields prefix="thankTitle" value={style} onChange={updateStyle} />
 
         <Two>
           <ColorField
@@ -869,6 +930,10 @@ function App() {
             onChange={(v) => updateStyle("thankSubtitleSize", v)}
           />
         </Two>
+        <SelectField label="Subtitle Font" value={style.thankSubtitleFont} options={["Inter", "Arial", "Georgia", "monospace"]} onChange={(v) => updateStyle("thankSubtitleFont", v)} />
+        <StyleButtons label="Subtitle Style" value={style.thankSubtitleStyle} options={["normal", "italic", "underline"]} onChange={(v) => updateStyle("thankSubtitleStyle", v)} />
+        <StyleButtons label="Subtitle Alignment" value={style.thankSubtitleAlign} options={["left", "center", "right"]} onChange={(v) => updateStyle("thankSubtitleAlign", v)} />
+        <MarginFields prefix="thankSubtitle" value={style} onChange={updateStyle} />
 
         <Two>
           <RangeField
@@ -886,6 +951,7 @@ function App() {
             onChange={(v) => updateStyle("imageHeight", v)}
           />
         </Two>
+        <MarginFields prefix="image" value={style} onChange={updateStyle} />
       </StyleSection>
 
       <StyleSection title="Thank You Button Styling">
@@ -909,6 +975,11 @@ function App() {
             onChange={(v) => updateStyle("thankText", v)}
           />
         </Two>
+        <ColorField label="Border" value={style.thankBorder} onChange={(v) => updateStyle("thankBorder", v)} />
+        <RangeField label="Border Width" value={style.thankBorderWidth} min={0} max={5} onChange={(v) => updateStyle("thankBorderWidth", v)} />
+        <SelectField label="Font" value={style.thankFont} options={["Inter", "Arial", "Georgia", "monospace"]} onChange={(v) => updateStyle("thankFont", v)} />
+        <RangeField label="Font Size" value={style.thankSize} min={9} max={24} onChange={(v) => updateStyle("thankSize", v)} />
+        <StyleButtons label="Font Style" value={style.thankStyle} options={["normal", "italic", "underline"]} onChange={(v) => updateStyle("thankStyle", v)} />
 
         <Two>
           <RangeField
@@ -934,11 +1005,19 @@ function App() {
           max={30}
           onChange={(v) => updateStyle("thankRadius", v)}
         />
+        <StyleButtons label="Alignment" value={style.thankAlign} options={["left", "center", "right"]} onChange={(v) => updateStyle("thankAlign", v)} />
+        <MarginFields prefix="thank" value={style} onChange={updateStyle} />
       </StyleSection>
     </>
   );
 
   const renderPreview = () => {
+    if (previewComplete) {
+      return <div className="preview-finished"><strong>Survey completed</strong><button onClick={() => { setPreviewComplete(false); setPreviewQuestion(0); setSelectedOption(null); }}>Start again</button></div>;
+    }
+    if (!previewReady) {
+      return <div className="preview-delay">Survey opens after {style.displayDelay} seconds</div>;
+    }
     const isThankYou = previewQuestion >= pages;
 
     if (isThankYou) {
@@ -953,9 +1032,11 @@ function App() {
                   width: style.imageWidth,
                   height: style.imageHeight,
                   objectFit: "contain",
-                  marginBottom: style.imageMB,
+                  margin: `${style.imageMT}px ${style.imageMR}px ${style.imageMB}px ${style.imageML}px`,
                 }}
               />
+            ) : thankMedia.animationData ? (
+              <LottieAnimation animationData={thankMedia.animationData} width={style.imageWidth} height={style.imageHeight} />
             ) : (
               <div className="media-placeholder">
                 {thankMedia.name}
@@ -967,6 +1048,7 @@ function App() {
               style={{
                 width: style.imageWidth,
                 height: style.imageHeight,
+              margin: `${style.imageMT}px ${style.imageMR}px ${style.imageMB}px ${style.imageML}px`,
               }}
             >
               MEDIA
@@ -981,6 +1063,8 @@ function App() {
               fontStyle:
                 style.thankTitleStyle === "italic" ? "italic" : "normal",
               textAlign: style.thankTitleAlign,
+              textDecoration: style.thankTitleStyle === "underline" ? "underline" : "none",
+              margin: `${style.thankTitleMT}px ${style.thankTitleMR}px ${style.thankTitleMB}px ${style.thankTitleML}px`,
             }}
           >
             {style.thankTitleText || "Thank you!"}
@@ -991,6 +1075,10 @@ function App() {
               color: style.thankSubtitleColor,
               fontFamily: style.thankSubtitleFont,
               fontSize: style.thankSubtitleSize,
+              fontStyle: style.thankSubtitleStyle === "italic" ? "italic" : "normal",
+              textDecoration: style.thankSubtitleStyle === "underline" ? "underline" : "none",
+              textAlign: style.thankSubtitleAlign,
+              margin: `${style.thankSubtitleMT}px ${style.thankSubtitleMR}px ${style.thankSubtitleMB}px ${style.thankSubtitleML}px`,
             }}
           >
             {style.thankSubtitleText ||
@@ -1006,9 +1094,17 @@ function App() {
               width: style.thankFullWidth ? "100%" : style.thankWidth,
               borderRadius: style.thankRadius,
               border: `${style.thankBorderWidth}px solid ${style.thankBorder}`,
+              fontFamily: style.thankFont,
+              fontSize: style.thankSize,
+              fontStyle: style.thankStyle === "italic" ? "italic" : "normal",
+              textDecoration: style.thankStyle === "underline" ? "underline" : "none",
+              textAlign: style.thankAlign,
+              margin: `${style.thankMT}px ${style.thankMR}px ${style.thankMB}px ${style.thankML}px`,
             }}
             onClick={() => {
+              if (style.redirect === "URL" && style.thankUrl) window.open(style.thankUrl, "_blank", "noopener,noreferrer");
               setPreviewQuestion(0);
+              setPreviewComplete(false);
               setSelectedOption(null);
             }}
           >
@@ -1025,7 +1121,7 @@ function App() {
         {style.crossEnabled && (
           <button
             className="preview-cross"
-            onClick={() => setPreviewQuestion(0)}
+            onClick={() => { setPreviewQuestion(0); setPreviewComplete(false); setSelectedOption(null); }}
             style={{
               color: style.crossColor,
               background: style.crossFill,
@@ -1041,9 +1137,10 @@ function App() {
                   : style.crossStyle === "square"
                   ? "6px"
                   : "0",
+              margin: `${style.crossMT}px ${style.crossMR}px ${style.crossMB}px ${style.crossML}px`,
             }}
           >
-            ×
+            {crossIcon ? <img src={crossIcon.url} alt="" /> : "×"}
           </button>
         )}
 
@@ -1064,7 +1161,7 @@ function App() {
 
         <p style={subtitleStyle}>{q.subtitle}</p>
 
-        <div className="preview-options">
+        <div className={`preview-options ${style.optionLayout === "alternative" ? "alternative" : ""}`}>
           {q.options.map((option, index) => {
             const selected = selectedOption === index;
 
@@ -1090,22 +1187,29 @@ function App() {
                   height: style.optionHeight,
                   marginBottom: style.optionSpacing,
                   borderRadius: style.optionRadius,
+                  fontFamily: selected ? style.selectedFont : style.unselectedFont,
+                  fontSize: selected ? style.selectedSize : style.unselectedSize,
+                  fontWeight: selected ? style.selectedWeight : style.unselectedWeight,
+                  fontStyle: (selected ? style.selectedStyle : style.unselectedStyle) === "italic" ? "italic" : "normal",
+                  textDecoration: (selected ? style.selectedStyle : style.unselectedStyle) === "underline" ? "underline" : "none",
+                  textAlign: selected ? style.selectedAlign : style.unselectedAlign,
+                  justifyContent: (selected ? style.selectedAlign : style.unselectedAlign) === "left" ? "flex-start" : (selected ? style.selectedAlign : style.unselectedAlign) === "right" ? "flex-end" : "center",
                 }}
               >
                 {style.optionLayout === "radio" && (
-                  <span className="choice-dot">
+                  <span className="choice-dot" style={{ marginRight: style.bulletSpacing }}>
                     {selected ? "●" : "○"}
                   </span>
                 )}
 
                 {style.optionLayout === "checkbox" && (
-                  <span className="choice-box">
+                  <span className="choice-box" style={{ marginRight: style.bulletSpacing }}>
                     {selected ? "✓" : ""}
                   </span>
                 )}
 
                 {style.optionLayout === "filled" && (
-                  <span className="filled-dot" />
+                  <span className="filled-dot" style={{ marginRight: style.bulletSpacing }} />
                 )}
 
                 <span>{option}</span>
@@ -1126,6 +1230,8 @@ function App() {
               fontSize: style.commentSize,
               fontWeight: style.commentWeight,
               textAlign: style.commentAlign,
+              fontStyle: style.commentStyle === "italic" ? "italic" : "normal",
+              textDecoration: style.commentStyle === "underline" ? "underline" : "none",
             }}
           />
         )}
@@ -1138,6 +1244,10 @@ function App() {
             opacity: selectedOption === null ? 0.5 : 1,
             background: style.ctaBackground,
             color: style.ctaText,
+            fontFamily: style.ctaFont,
+            fontSize: style.ctaSize,
+            fontStyle: style.ctaStyle === "italic" ? "italic" : "normal",
+            textDecoration: style.ctaStyle === "underline" ? "underline" : "none",
             height: style.ctaHeight,
             width: style.ctaFullWidth ? "100%" : style.ctaWidth,
             border: `${style.ctaBorderWidth}px solid ${style.ctaBorder}`,
@@ -1148,6 +1258,7 @@ function App() {
                 : style.ctaAlign === "right"
                 ? "flex-end"
                 : "center",
+            margin: `${style.ctaMT}px ${style.ctaMR}px ${style.ctaMB}px ${style.ctaML}px`,
           }}
         >
           {q.buttonText}
@@ -1224,7 +1335,7 @@ function App() {
           </div>
         </main>
 
-        <aside className="preview-area">
+        <aside className="preview-area" style={{ backgroundColor: toRgba(style.backdrop, style.backdropOpacity) }}>
           <div className="preview-header">
             <div>
               <h2>Live Preview</h2>
@@ -1295,6 +1406,84 @@ function Hint({ children }) {
 
 function Two({ children }) {
   return <div className="two">{children}</div>;
+}
+
+function toRgba(hex, opacity) {
+  const clean = hex.replace("#", "");
+  const value = clean.length === 3 ? clean.split("").map((char) => char + char).join("") : clean;
+  const number = Number.parseInt(value, 16);
+  if (!Number.isFinite(number)) return `rgba(0, 0, 0, ${opacity})`;
+  return `rgba(${(number >> 16) & 255}, ${(number >> 8) & 255}, ${number & 255}, ${opacity})`;
+}
+
+function LottieAnimation({ animationData, width, height }) {
+  const container = useRef(null);
+  const animation = useRef(null);
+  const [libraryReady, setLibraryReady] = useState(Boolean(window.lottie));
+
+  useEffect(() => {
+    if (window.lottie) {
+      return undefined;
+    }
+    const script = document.createElement("script");
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js";
+    script.async = true;
+    script.onload = () => setLibraryReady(true);
+    script.onerror = () => setLibraryReady(false);
+    document.head.appendChild(script);
+    return () => script.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!libraryReady || !container.current || !window.lottie) return undefined;
+    animation.current = window.lottie.loadAnimation({ container: container.current, renderer: "svg", loop: true, autoplay: true, animationData });
+    return () => animation.current?.destroy();
+  }, [animationData, libraryReady]);
+
+  return <div className="lottie-preview" ref={container} style={{ width, height }} aria-label="Thank you animation">{!libraryReady && <span>Lottie preview needs a network connection</span>}</div>;
+}
+
+function MarginFields({ prefix, value, onChange }) {
+  return (
+    <>
+      <strong className="control-group-title">Margins</strong>
+      <Two>
+        {["MT", "MB", "ML", "MR"].map((suffix) => {
+          const key = `${prefix}${suffix}`;
+          const label = { MT: "Top", MB: "Bottom", ML: "Left", MR: "Right" }[suffix];
+          return <RangeField key={key} label={label} value={value[key] ?? 0} min={0} max={40} onChange={(v) => onChange(key, v)} />;
+        })}
+      </Two>
+    </>
+  );
+}
+
+function CornerRadiusFields({ prefix, value, max, onChange }) {
+  return (
+    <>
+      <strong className="control-group-title">Corner Radius</strong>
+      <Two>
+        {[["TL", "Top Left"], ["TR", "Top Right"], ["BL", "Bottom Left"], ["BR", "Bottom Right"]].map(([suffix, label]) => {
+          const key = `${prefix}${suffix}`;
+          return <RangeField key={key} label={label} value={value[key]} min={0} max={max} onChange={(v) => onChange(key, v)} />;
+        })}
+      </Two>
+    </>
+  );
+}
+
+function OptionTypography({ prefix, style, updateStyle }) {
+  return (
+    <>
+      <Two>
+        <SelectField label="Font" value={style[`${prefix}Font`]} options={["Inter", "Arial", "Georgia", "monospace"]} onChange={(v) => updateStyle(`${prefix}Font`, v)} />
+        <RangeField label="Font Size" value={style[`${prefix}Size`]} min={9} max={24} onChange={(v) => updateStyle(`${prefix}Size`, v)} />
+      </Two>
+      <SelectField label="Font Weight" value={String(style[`${prefix}Weight`])} options={["400", "500", "600", "700"]} onChange={(v) => updateStyle(`${prefix}Weight`, Number(v))} />
+      <StyleButtons label="Font Style" value={style[`${prefix}Style`]} options={["normal", "italic", "underline"]} onChange={(v) => updateStyle(`${prefix}Style`, v)} />
+      <StyleButtons label="Alignment" value={style[`${prefix}Align`]} options={["left", "center", "right"]} onChange={(v) => updateStyle(`${prefix}Align`, v)} />
+    </>
+  );
 }
 
 function Toggle({ checked, onChange }) {
